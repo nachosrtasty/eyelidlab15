@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Dual Eyelid Tracker</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: black;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    #container {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      background: #000;
+    }
+    video, canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 640px;
+      height: 480px;
+    }
+    #debug {
+      position: fixed;
+      top: 5px;
+      left: 5px;
+      color: lime;
+      font-family: monospace;
+      font-size: 12px;
+      background: rgba(0,0,0,0.6);
+      padding: 4px 6px;
+      border-radius: 4px;
+    }
+  </style>
+
+  <!-- MediaPipe FaceMesh -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+</head>
+
+<body>
+  <div id="debug">Loading...</div>
+
+  <div id="container">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const debug = document.getElementById("debug");
+
+    let faceMesh = null;
+    let running = false;
+
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+          audio: false
+        });
+        video.srcObject = stream;
+        debug.textContent = "Camera started";
+        return new Promise((resolve) => {
+          video.onloadedmetadata = () => {
+            video.play();
+            resolve();
+          };
+        });
+      } catch (e) {
+        debug.textContent = "Camera error: " + e.message;
+        console.error(e);
+      }
+    }
+
+    function resizeCanvas() {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+    }
+
+    function initFaceMesh() {
+      faceMesh = new FaceMesh.FaceMesh({
+        locateFile: (file) =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+      });
+
+      faceMesh.setOptions({
+        maxNumFaces: 1,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.6
+      });
+
+      faceMesh.onResults(onResults);
+      debug.textContent = "FaceMesh initialized";
+    }
+
+    async function processFrame() {
+      if (!running) return;
+      if (video.readyState >= 2) {
+        await faceMesh.send({ image: video });
+      }
+      requestAnimationFrame(processFrame);
+    }
+
+    function onResults(results) {
+      if (!video.videoWidth || !video.videoHeight) return;
+
+      resizeCanvas();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+        debug.textContent = "No face detected";
+        return;
+      }
+
+      const lm = results.multiFaceLandmarks[0];
+
+      // Lower eyelid landmarks
+      const left = lm[145];   // left eye lower lid
+      const right = lm[374];  // right eye lower lid
+
+      const leftX = left.x * canvas.width;
+      const leftY = left.y * canvas.height;
+
+      const rightX = right.x * canvas.width;
+      const rightY = right.y * canvas.height;
+
+      // Draw dots
+      ctx.fillStyle = "red";
+
+      ctx.beginPath();
+      ctx.arc(leftX, leftY, 6, 0, 2 * Math.PI);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(rightX, rightY, 6, 0, 2 * Math.PI);
+      ctx.fill();
+
+      debug.textContent =
+        `Face detected | L(${leftX.toFixed(1)}, ${leftY.toFixed(1)}) ` +
+        `R(${rightX.toFixed(1)}, ${rightY.toFixed(1)})`;
+
+      // Send to App Inventor
+      if (window.AppInventor && window.AppInventor.setWebViewString) {
+        try {
+          window.AppInventor.setWebViewString(
+            JSON.stringify({
+              leftX: leftX,
+              leftY: leftY,
+              rightX: rightX,
+              rightY: rightY
+            })
+          );
+        } catch (e) {}
+      }
+    }
+
+    async function start() {
+      debug.textContent = "Starting camera...";
+      await initCamera();
+      if (!video.videoWidth || !video.videoHeight) {
+        debug.textContent = "Video not ready";
+        return;
+      }
+      initFaceMesh();
+      running = true;
+      processFrame();
+    }
+
+    start();
+  </script>
+</body>
+</html>
